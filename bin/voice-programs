@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# voice-programs — Start VoiceMode's speech programs when they are needed, and stop them after 15 minutes without use
+#
+# Usage:
+#   voice-programs start [NAME...]   # Start them and come back at once
+#   voice-programs wait [NAME...]    # Start them and come back when they answer
+#   voice-programs stop              # Stop all of them
+#   voice-programs stop-unused       # Stop all of them when nobody used any for 15 minutes
+#
+# NAME: whisper (default: small, speech to text), mlx-whisper (large, speech to text), kokoro (text to speech)
+#
+# Environment:
+#   VOICE_WAIT_SECONDS   How long `wait` waits for each program (default: 180)
+
+set -euo pipefail
+
+PROGRAMS=(whisper mlx-whisper kokoro)
+UNUSED_MINUTES=15
+WAIT_SECONDS="${VOICE_WAIT_SECONDS:-180}"
+DOMAIN="gui/$(id -u)"
+LAST_USE="$HOME/.voicemode/last-use"
+VOICEMODE_BIN="$(command -v voicemode || echo "$HOME/.local/bin/voicemode")"
+
+port_of() {
+  case "$1" in
+    whisper) echo 2022 ;;
+    mlx-whisper) echo 2023 ;;
+    kokoro) echo 8880 ;;
+    *)
+      echo "Unknown voice program: $1" >&2
+      return 1
+      ;;
+  esac
+}
+
+is_running() {
+  launchctl print "$DOMAIN/com.voicemode.$1" >/dev/null 2>&1
+}
+
+answers() {
+  curl -sf -m 1 -o /dev/null "http://127.0.0.1:$(port_of "$1")/health" 2>/dev/null
+}
+
+start_program() {
+  if is_running "$1"; then
+    return 0
+  fi
+  if [[ ! -f "$HOME/Library/LaunchAgents/com.voicemode.$1.plist" ]]; then
+    echo "$1 is not installed" >&2
+    return 1
+  fi
+  if [[ "$1" == mlx-whisper ]]; then
+    "$HOME/.voicemode/services/mlx-whisper/stt-toggle.sh" mlx >/dev/null
+  else
+    "$VOICEMODE_BIN" service start "$1" >/dev/null
+  fi
+}
+
+wait_for_program() {
+  local deadline=$((SECONDS + WAIT_SECONDS))
+  if ! answers "$1"; then
+    start_program "$1" || return 1
+  fi
+  until answers "$1"; do
+    if ((SECONDS >= deadline)); then
+      echo "$1 did not start within $WAIT_SECONDS seconds" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+}
+
+stop_programs() {
+  local program
+  for program in "${PROGRAMS[@]}"; do
+    if is_running "$program"; then
+      launchctl bootout "$DOMAIN/com.voicemode.$program"
+    fi
+  done
+}
+
+used_lately() {
+  local program used=("$LAST_USE")
+  for program in "${PROGRAMS[@]}"; do
+    used+=("$HOME/.voicemode/logs/$program")
+  done
+  [[ -n "$(find "${used[@]}" -type f -mmin "-$UNUSED_MINUTES" 2>/dev/null)" ]]
+}
+
+mark_use() {
+  mkdir -p "$(dirname "$LAST_USE")"
+  touch "$LAST_USE"
+}
+
+command="${1:-}"
+chosen=("${2:-whisper}" "${@:3}")
+
+case "$command" in
+  start | wait)
+    for program in "${chosen[@]}"; do
+      port_of "$program" >/dev/null
+    done
+    mark_use
+    for program in "${chosen[@]}"; do
+      if [[ "$command" == wait ]]; then
+        wait_for_program "$program"
+      else
+        start_program "$program"
+      fi
+    done
+    ;;
+  stop)
+    stop_programs
+    ;;
+  stop-unused)
+    if ! used_lately; then
+      stop_programs
+    fi
+    ;;
+  *)
+    echo "Usage: voice-programs {start|wait|stop|stop-unused} [whisper|mlx-whisper|kokoro]" >&2
+    exit 1
+    ;;
+esac

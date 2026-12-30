@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sound-of-silence — Toggle voice recording and transcribe via whisper.cpp (local) or OpenAI Whisper API
+# sound-of-silence — Toggle voice recording and transcribe with a local whisper.cpp server
 # First call starts recording, second call stops and transcribes.
 #
 # Usage:
@@ -10,7 +10,9 @@
 #   sound-of-silence status   # Check if currently recording
 #
 # Environment:
-#   STT_BASE_URL   Override whisper endpoint (default: auto-detect local:2022 or OpenAI)
+#   STT_BASE_URL   Override whisper endpoint (default: local:2022)
+#   SOS_VOICE_PROGRAMS  Path to voice-programs, which starts the local server (default: next to this file)
+#   SOS_ALLOW_OPENAI  1 sends the recording to OpenAI when the local server is off (default: never)
 #   SOS_LANGUAGE    Transcription language (default: en)
 #   SOS_MODEL       Whisper model name (default: whisper-1)
 
@@ -22,6 +24,9 @@ WAV_FILE="${SOS_WAV_FILE:-/tmp/sound-of-silence.wav}"
 LANGUAGE="${SOS_LANGUAGE:-en}"
 MODEL="${SOS_MODEL:-whisper-1}"
 REC_BIN="${SOS_REC_BIN:-$(command -v rec 2>/dev/null || echo /opt/homebrew/bin/rec)}"
+VOICE_PROGRAMS="${SOS_VOICE_PROGRAMS:-$(dirname "$(readlink -f "$0")")/voice-programs}"
+LOCAL_STT_URL="http://127.0.0.1:2022/v1"
+STT_URL="${STT_BASE_URL:-$LOCAL_STT_URL}"
 
 cleanup() {
   rm -f "$PID_FILE" "$WAV_FILE"
@@ -36,6 +41,10 @@ is_recording() {
     fi
   fi
   return 1
+}
+
+local_server_answers() {
+  "$VOICE_PROGRAMS" wait whisper || curl -s --connect-timeout 1 "$LOCAL_STT_URL/models" >/dev/null 2>&1
 }
 
 stop_recording() {
@@ -62,24 +71,24 @@ stop_recording() {
     exit 1
   fi
 
-  # Determine STT endpoint: local whisper.cpp or OpenAI API
-  local stt_url="${STT_BASE_URL:-}"
+  # Determine STT endpoint: local whisper.cpp, or OpenAI API when it is allowed
+  local stt_url="$STT_URL"
   local auth_header=""
 
-  if [[ -z "$stt_url" ]]; then
-    # Auto-detect: use local whisper.cpp if running, otherwise OpenAI
-    if curl -s --connect-timeout 1 http://127.0.0.1:2022/v1/models >/dev/null 2>&1; then
-      stt_url="http://127.0.0.1:2022/v1"
-    else
-      stt_url="https://api.openai.com/v1"
-      local api_key
-      api_key=$(security find-generic-password -a "$USER" -s "openai-api-key" -w 2>/dev/null) || {
-        echo "Error: No local whisper.cpp and no OpenAI API key in Keychain" >&2
-        cleanup
-        exit 1
-      }
-      auth_header="Authorization: Bearer $api_key"
+  if [[ "$stt_url" == "$LOCAL_STT_URL" ]] && ! local_server_answers; then
+    if [[ "${SOS_ALLOW_OPENAI:-}" != "1" ]]; then
+      echo "Error: the local whisper.cpp server does not answer, and SOS_ALLOW_OPENAI=1 is not set" >&2
+      cleanup
+      exit 1
     fi
+    stt_url="https://api.openai.com/v1"
+    local api_key
+    api_key=$(security find-generic-password -a "$USER" -s "openai-api-key" -w 2>/dev/null) || {
+      echo "Error: No local whisper.cpp and no OpenAI API key in Keychain" >&2
+      cleanup
+      exit 1
+    }
+    auth_header="Authorization: Bearer $api_key"
   fi
 
   # Transcribe audio
@@ -135,6 +144,9 @@ start_recording() {
   fi
 
   echo "$pid" > "$PID_FILE"
+  if [[ "$STT_URL" == "$LOCAL_STT_URL" ]]; then
+    "$VOICE_PROGRAMS" start whisper </dev/null >/dev/null 2>&1 &
+  fi
   echo -n "Recording..."
 }
 
