@@ -21,6 +21,7 @@ set -euo pipefail
 # --- Configuration (overridable via env) ---
 PID_FILE="${SOS_PID_FILE:-$HOME/.sound-of-silence.pid}"
 WAV_FILE="${SOS_WAV_FILE:-/tmp/sound-of-silence.wav}"
+KEPT_WAV_FILE="${WAV_FILE%.wav}-kept.wav"
 LANGUAGE="${SOS_LANGUAGE:-en}"
 MODEL="${SOS_MODEL:-whisper-1}"
 REC_BIN="${SOS_REC_BIN:-$(command -v rec 2>/dev/null || echo /opt/homebrew/bin/rec)}"
@@ -30,6 +31,13 @@ STT_URL="${STT_BASE_URL:-$LOCAL_STT_URL}"
 
 cleanup() {
   rm -f "$PID_FILE" "$WAV_FILE"
+}
+
+fail_and_keep_recording() {
+  echo "Error: $1" >&2
+  mv -f "$WAV_FILE" "$KEPT_WAV_FILE"
+  echo "Your recording is kept: $KEPT_WAV_FILE" >&2
+  exit 1
 }
 
 is_recording() {
@@ -77,17 +85,12 @@ stop_recording() {
 
   if [[ "$stt_url" == "$LOCAL_STT_URL" ]] && ! local_server_answers; then
     if [[ "${SOS_ALLOW_OPENAI:-}" != "1" ]]; then
-      echo "Error: the local whisper.cpp server does not answer, and SOS_ALLOW_OPENAI=1 is not set" >&2
-      cleanup
-      exit 1
+      fail_and_keep_recording "the local whisper.cpp server does not answer, and SOS_ALLOW_OPENAI=1 is not set"
     fi
     stt_url="https://api.openai.com/v1"
     local api_key
-    api_key=$(security find-generic-password -a "$USER" -s "openai-api-key" -w 2>/dev/null) || {
-      echo "Error: No local whisper.cpp and no OpenAI API key in Keychain" >&2
-      cleanup
-      exit 1
-    }
+    api_key=$(security find-generic-password -a "$USER" -s "openai-api-key" -w 2>/dev/null) ||
+      fail_and_keep_recording "No local whisper.cpp and no OpenAI API key in Keychain"
     auth_header="Authorization: Bearer $api_key"
   fi
 
@@ -101,16 +104,14 @@ stop_recording() {
     -F language="$LANGUAGE"
   )
   [[ -n "$auth_header" ]] && curl_args+=(-H "$auth_header")
-  response=$(curl "${curl_args[@]}" 2>/dev/null)
+  response=$(curl "${curl_args[@]}" 2>/dev/null) || true
   http_code=$(echo "$response" | tail -1)
   response=$(echo "$response" | sed '$d')
 
   if [[ "$http_code" != "200" ]]; then
     local err_msg
-    err_msg=$(echo "$response" | jq -r '.error.message // empty' 2>/dev/null)
-    echo "Error: Whisper API failed (HTTP $http_code): ${err_msg:-$response}" >&2
-    cleanup
-    exit 1
+    err_msg=$(echo "$response" | jq -r '.error.message // empty' 2>/dev/null) || true
+    fail_and_keep_recording "Whisper API failed (HTTP ${http_code:-000}): ${err_msg:-$response}"
   fi
 
   local text

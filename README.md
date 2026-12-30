@@ -173,6 +173,7 @@ security add-generic-password -a "$USER" -s "openai-api-key" -w "sk-your-key-her
 |---------|----------|
 | `rec: command not found` | `brew install sox` |
 | The local whisper.cpp server does not answer | Install it with VoiceMode, or start your own build on port 2022 |
+| Transcription failed | Your recording is kept as `/tmp/sound-of-silence-kept.wav` until the next failure |
 | No sound captured | System Settings → Privacy → Microphone → grant terminal access |
 | Whisper returns empty text | `curl http://localhost:2022/v1/models` — server may be down |
 | WezTerm animation not showing | Ensure `sos.apply(config)` is called after `config.keys = { ... }` |

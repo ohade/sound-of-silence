@@ -36,6 +36,7 @@ class RecorderTest(unittest.TestCase):
         self.curl_calls.touch()
         self.add_program("curl", FAKE_CURL)
         self.add_program("security", FAKE_SECURITY)
+        self.add_program("voice-programs", "#!/bin/bash\nexit 1\n")
 
     def add_program(self, name, text):
         program = self.folder / "programs" / name
@@ -57,6 +58,7 @@ class RecorderTest(unittest.TestCase):
             "VOICE_CALLS": str(self.folder / "voice-calls"),
             "PATH": f"{self.folder / 'programs'}:{os.environ['PATH']}",
             "CURL_CALLS": str(self.curl_calls),
+            "SOS_VOICE_PROGRAMS": str(self.folder / "programs/voice-programs"),
             "SOS_PID_FILE": str(self.folder / "pid"),
             "SOS_WAV_FILE": str(self.folder / "voice.wav"),
         }
@@ -70,6 +72,27 @@ class RecorderTest(unittest.TestCase):
         self.assertNotIn("api.openai.com", self.curl_calls.read_text())
         self.assertEqual(stopped.returncode, 1)
 
+    def test_a_recording_is_kept_when_no_text_comes_back(self):
+        kept = self.folder / "voice-kept.wav"
+        for failure in ("exit 7", "printf 'busy\\n500'"):
+            with self.subTest(failure=failure):
+                kept.unlink(missing_ok=True)
+                self.add_program("curl", f"#!/bin/bash\n{failure}\n")
+                self.add_program("voice-programs", "#!/bin/bash\n")
+
+                stopped = self.stop_after_a_recording()
+
+                self.assertEqual(stopped.returncode, 1)
+                self.assertTrue(kept.exists(), "the recording is gone")
+                self.assertEqual(kept.read_bytes(), b"sound")
+                self.assertIn(str(kept), stopped.stderr)
+
+    def test_a_recording_is_kept_when_the_local_program_does_not_start(self):
+        stopped = self.stop_after_a_recording()
+
+        self.assertTrue((self.folder / "voice-kept.wav").exists(), "the recording is gone")
+        self.assertIn(str(self.folder / "voice-kept.wav"), stopped.stderr)
+
     def test_openai_gets_the_recording_only_when_it_is_asked_for(self):
         stopped = self.stop_after_a_recording(SOS_ALLOW_OPENAI="1")
 
@@ -80,7 +103,7 @@ class RecorderTest(unittest.TestCase):
         self.add_program("curl", FAKE_CURL_WITH_WHISPER)
         self.add_program("voice-programs", FAKE_VOICE_PROGRAMS)
 
-        stopped = self.stop_after_a_recording(SOS_VOICE_PROGRAMS=str(self.folder / "programs/voice-programs"))
+        stopped = self.stop_after_a_recording()
 
         self.assertEqual(stopped.stdout, "from whisper")
 
@@ -90,7 +113,6 @@ class RecorderTest(unittest.TestCase):
 
         self.run_recorder(
             "start",
-            SOS_VOICE_PROGRAMS=str(self.folder / "programs/voice-programs"),
             SOS_REC_BIN=str(self.folder / "programs/rec"),
         )
         self.addCleanup(self.run_recorder, "cancel")
@@ -107,7 +129,6 @@ class RecorderTest(unittest.TestCase):
 
         stopped = self.stop_after_a_recording(
             STT_BASE_URL="http://127.0.0.1:9999/v1",
-            SOS_VOICE_PROGRAMS=str(self.folder / "programs/voice-programs"),
         )
 
         self.assertEqual(stopped.stdout, "from elsewhere")
