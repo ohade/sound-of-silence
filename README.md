@@ -46,7 +46,7 @@ sequenceDiagram
 - **macOS** (uses sox for recording, Keychain for API keys)
 - **[Homebrew](https://brew.sh/)** — the install script uses it to install dependencies
 - **[WezTerm](https://wezfurlong.org/wezterm/)** — terminal emulator with Lua plugin support (`brew install --cask wezterm`)
-- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** server on port 2022 — or an OpenAI API key as fallback
+- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** server on port 2022 — started for you when it was installed with VoiceMode
 
 ## Installation
 
@@ -71,15 +71,26 @@ sos.apply(config)  -- before 'return config'
 
 ### Setting up whisper.cpp
 
-The easiest way is via [VoiceMode](https://github.com/mbailey/voicemode):
+The easiest way is via [VoiceMode](https://github.com/mbailey/voicemode). The CLI then starts the server itself when you begin to record:
 
 ```bash
 pip install voice-mode
 voicemode whisper install    # Downloads whisper.cpp + model
-voicemode whisper start      # Starts server on port 2022
 ```
 
-Or [build from source](https://github.com/ggml-org/whisper.cpp#quick-start). The server must be on port 2022.
+Or [build from source](https://github.com/ggml-org/whisper.cpp#quick-start) and start it yourself. The server must be on port 2022.
+
+### Freeing the memory again
+
+`bin/voice-programs` starts and stops the VoiceMode programs (`whisper`, `mlx-whisper`, `kokoro`):
+
+```bash
+voice-programs wait whisper   # Start it and come back when it answers
+voice-programs stop           # Stop all of them
+voice-programs stop-unused    # Stop all of them when nobody used any for 15 minutes
+```
+
+Run `voice-programs stop-unused` every minute, for example from launchd or Hammerspoon, to keep them off when you do not talk.
 
 ## CLI Usage
 
@@ -140,14 +151,17 @@ end)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `STT_BASE_URL` | auto-detect | Whisper API endpoint (tries `localhost:2022`, falls back to OpenAI) |
+| `STT_BASE_URL` | `http://127.0.0.1:2022/v1` | Whisper API endpoint |
+| `SOS_ALLOW_OPENAI` | not set | `1` sends the recording to OpenAI when the local server does not answer |
+| `SOS_VOICE_PROGRAMS` | next to the CLI | Path to `voice-programs`, which starts the local server |
+| `VOICE_WAIT_SECONDS` | `180` | How long to wait for the local server to start |
 | `SOS_LANGUAGE` | `en` | Transcription language ([ISO 639-1](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes)) |
 | `SOS_MODEL` | `whisper-1` | Whisper model name |
 | `SOS_REC_BIN` | auto-detect | Path to `rec` binary (from sox) |
 
-### OpenAI API fallback
+### OpenAI API, only when you allow it
 
-If no local whisper.cpp server is detected, the CLI falls back to the [OpenAI Whisper API](https://platform.openai.com/docs/guides/speech-to-text). The API key is read from macOS Keychain:
+A recording stays on your machine. Set `SOS_ALLOW_OPENAI=1` to use the [OpenAI Whisper API](https://platform.openai.com/docs/guides/speech-to-text) when the local server does not answer. The API key is read from macOS Keychain:
 
 ```bash
 security add-generic-password -a "$USER" -s "openai-api-key" -w "sk-your-key-here"
@@ -158,7 +172,7 @@ security add-generic-password -a "$USER" -s "openai-api-key" -w "sk-your-key-her
 | Problem | Solution |
 |---------|----------|
 | `rec: command not found` | `brew install sox` |
-| No local whisper.cpp and no OpenAI key | Start whisper.cpp or add key to Keychain (see above) |
+| The local whisper.cpp server does not answer | Install it with VoiceMode, or start your own build on port 2022 |
 | No sound captured | System Settings → Privacy → Microphone → grant terminal access |
 | Whisper returns empty text | `curl http://localhost:2022/v1/models` — server may be down |
 | WezTerm animation not showing | Ensure `sos.apply(config)` is called after `config.keys = { ... }` |

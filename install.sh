@@ -64,6 +64,13 @@ else
   info "CLI linked: ${BIN_DIR}/sound-of-silence → bin/sound-of-silence"
 fi
 
+if [[ -e "${BIN_DIR}/voice-programs" ]]; then
+  info "voice-programs already present at ${BIN_DIR}/voice-programs"
+else
+  ln -s "${SOS_DIR}/bin/voice-programs" "${BIN_DIR}/voice-programs"
+  info "Linked: ${BIN_DIR}/voice-programs → bin/voice-programs"
+fi
+
 # Verify CLI is on PATH
 if command -v sound-of-silence &>/dev/null; then
   info "CLI is on PATH"
@@ -107,18 +114,19 @@ step "Checking speech-to-text backend"
 
 if curl -s --connect-timeout 1 http://127.0.0.1:2022/v1/models >/dev/null 2>&1; then
   info "whisper.cpp server is running on port 2022"
+elif [[ -f "${HOME}/Library/LaunchAgents/com.voicemode.whisper.plist" ]]; then
+  info "whisper.cpp is installed with VoiceMode and starts when you record"
 else
   warn "No whisper.cpp server detected on port 2022"
   echo ""
   echo "  Option A — via VoiceMode (easiest):"
   echo "    pip install voice-mode"
   echo "    voicemode whisper install"
-  echo "    voicemode whisper start"
   echo ""
   echo "  Option B — build from source:"
   echo "    See https://github.com/ggml-org/whisper.cpp"
   echo ""
-  echo "  Or use OpenAI API as fallback:"
+  echo "  Or use the OpenAI API (sends your recordings to OpenAI): set SOS_ALLOW_OPENAI=1 and add a key:"
   echo "    security add-generic-password -a \"\$USER\" -s \"openai-api-key\" -w \"sk-your-key\""
   echo ""
 fi

@@ -1,3 +1,4 @@
 *.wav
 *.pid
 .DS_Store
+__pycache__/
